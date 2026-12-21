@@ -1,0 +1,12 @@
+{
+  "project": "sentinel-ai",
+  "package": "sec-review",
+  "workflow": {
+    "mode": "gated",
+    "require_roadmap_approval": true,
+    "require_regression_tests_per_phase": true,
+    "test_command": ".venv/Scripts/pytest.exe -v",
+    "lint_command": ".venv/Scripts/ruff.exe check src tests"
+  },
+  "python_requires": ">=3.11"
+}
