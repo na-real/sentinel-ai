@@ -1,16 +1,15 @@
 # Sentinel AI (`sec-review`) — Project State
 
 ## Current Position
-- **Stage**: **Phase 1 Remediations Implemented — Awaiting Commit Approval**.
-- **Active Phase**: Phase 1 (`Existing Implementation Security Audit`) on branch `security/phase-1-audit`.
-- **Master Branch**: Untouched (`3ecab65`, synced with `origin/main`).
+- **Stage**: **Phase 2 Design Complete — Awaiting Review & Approval**.
+- **Active Phase**: Phase 2 (`Architecture, Threat Model & Design`) on branch `architecture/phase-2-design`.
+- **Completed Phases**: Phase 1 (`security/phase-1-audit`, commit `1c8440f`).
 
-## Phase 1 Implementation Summary
-- All 6 audit findings (`AUD-001` through `AUD-006`) remediated in `src/sec_review/ingestion/collector.py` and `src/sec_review/schemas/findings.py`.
-- Regression tests added in `tests/test_ingestion.py` and `tests/test_schemas.py`.
-- Audit evidence recorded in `.planning/PHASE-1-AUDIT.md`.
+## Phase 2 Summary
+- Produced `.planning/PHASE-2-DESIGN.md` defining `ParsedFile`, `BaseRule`, `RuleRegistry`, `ScanConfig`, error isolation, trust boundaries `TB-1`–`TB-5`, API/CLI/Reporting interfaces, ADRs, extensibility, and testing strategy.
+- No implementation code written in `src/` during Phase 2.
 
 ## Next Action
-1. User reviews the diff, test results, and proposed commit message (`security(audit): harden file ingestion boundaries`).
-2. Commit and push `security/phase-1-audit` only after explicit user approval.
-3. Proceed to **Phase 2: Architecture, Threat Model & Design** once Phase 1 is committed.
+1. User reviews `.planning/PHASE-2-DESIGN.md` and approves the design and commit.
+2. Commit Phase 2 planning docs on `architecture/phase-2-design`.
+3. Begin **Phase 3: Python AST Parsing** upon approval.
