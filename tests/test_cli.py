@@ -232,6 +232,35 @@ def test_windows_style_paths_with_spaces(tmp_path: Path) -> None:
     assert data["report"]["total_findings"] == 1
 
 
+def test_cli_sarif_output_stdout_and_file(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    secret = "sk-sarif-1234567890abcdef123456"
+    (repo / "app.py").write_text(f'API_KEY = "{secret}"\neval(x)\n', encoding="utf-8")
+
+    out = io.StringIO()
+    err = io.StringIO()
+    code = run_cli(["scan", str(repo), "--format", "sarif"], stdout=out, stderr=err)
+    assert code == EXIT_FINDINGS
+
+    sarif_doc = json.loads(out.getvalue())
+    assert sarif_doc["version"] == "2.1.0"
+    assert len(sarif_doc["runs"][0]["results"]) == 2
+    assert secret not in out.getvalue()
+    assert str(tmp_path) not in out.getvalue()
+
+    sarif_file = tmp_path / "out.sarif"
+    assert (
+        run_cli(
+            ["scan", str(repo), "--format", "sarif", "--output", str(sarif_file)],
+            stdout=io.StringIO(),
+            stderr=err,
+        )
+        == EXIT_FINDINGS
+    )
+    assert json.loads(sarif_file.read_text(encoding="utf-8"))["version"] == "2.1.0"
+
+
 def test_output_file_atomic_overwrite_preserves_original_and_cleans_temp_on_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

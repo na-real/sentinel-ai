@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import stat
 import sys
@@ -13,11 +12,10 @@ from pathlib import Path
 from typing import TextIO
 
 from sec_review import __version__
-from sec_review.engine import ScanConfig, ScanOutcome, scan
+from sec_review.engine import ScanConfig, scan
 from sec_review.ingestion import CollectionConfig
+from sec_review.reporting import format_json, format_sarif, format_text, sanitize_text
 from sec_review.schemas.findings import Severity
-
-JSON_SCHEMA_VERSION = "1.0.0"
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -132,53 +130,6 @@ def _write_output_file(output_path: Path, content: str, *, force: bool) -> None:
         raise
 
 
-def _format_json(outcome: ScanOutcome, sanitized_target: str) -> str:
-    sanitized_report = outcome.report.model_copy(update={"target": sanitized_target})
-    payload = {
-        "schema_version": JSON_SCHEMA_VERSION,
-        "tool_version": __version__,
-        "report": sanitized_report.model_dump(mode="json"),
-        "diagnostics": [
-            {
-                "stage": d.stage,
-                "relative_path": d.relative_path,
-                "rule_id": d.rule_id,
-                "message": d.message,
-            }
-            for d in outcome.diagnostics
-        ],
-        "truncated": outcome.truncated,
-    }
-    return json.dumps(payload, indent=2)
-
-
-def _format_text(outcome: ScanOutcome, sanitized_target: str) -> str:
-    report = outcome.report
-    lines = [
-        f"Sentinel AI ({__version__}) — Scan Report",
-        f"Target: {sanitized_target}",
-        (
-            f"Files scanned: {report.files_scanned} | "
-            f"Files skipped: {report.files_skipped} | "
-            f"Total findings: {report.total_findings}"
-        ),
-    ]
-    if report.findings:
-        lines.append("")
-        for finding in report.findings:
-            cwe = f" [{finding.cwe_id}]" if finding.cwe_id else ""
-            lines.append(
-                f"[{finding.severity.value.upper()}] {finding.rule_id}{cwe}: "
-                f"{finding.title} ({finding.file_path}:{finding.start_line})"
-            )
-            if finding.snippet:
-                lines.append(f"  Snippet: {finding.snippet}")
-            lines.append(f"  Remediation: {finding.remediation}")
-    else:
-        lines.append("No findings detected.")
-    return "\n".join(lines)
-
-
 def build_parser() -> argparse.ArgumentParser:
     """Build the ``sec-review`` argument parser."""
     parser = argparse.ArgumentParser(
@@ -199,7 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument("target", help="Directory or file path to scan.")
     scan_parser.add_argument(
         "--format",
-        choices=("text", "json"),
+        choices=("text", "json", "sarif"),
         default="text",
         dest="output_format",
         help="Output format (default: text).",
@@ -316,11 +267,12 @@ def run_cli(
         return EXIT_EXECUTION_ERROR
 
     sanitized_target = target_path.name or "target"
-    rendered = (
-        _format_json(outcome, sanitized_target)
-        if args.output_format == "json"
-        else _format_text(outcome, sanitized_target)
-    )
+    if args.output_format == "json":
+        rendered = format_json(outcome, sanitized_target)
+    elif args.output_format == "sarif":
+        rendered = format_sarif(outcome, sanitized_target)
+    else:
+        rendered = format_text(outcome, sanitized_target)
 
     if output_path is not None:
         try:
@@ -337,7 +289,8 @@ def run_cli(
     if outcome.diagnostics and args.output_format == "text":
         for diag in outcome.diagnostics:
             print(
-                f"[diagnostic:{diag.stage}] {diag.relative_path}: {diag.message}",
+                f"[diagnostic:{diag.stage}] {sanitize_text(diag.relative_path)}: "
+                f"{sanitize_text(diag.message)}",
                 file=err,
             )
 
