@@ -10,6 +10,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
+MAX_SNIPPET_LENGTH = 2000
+
 
 class Severity(StrEnum):
     """Standardized security finding severity levels."""
@@ -49,7 +51,11 @@ class Finding(BaseModel):
     file_path: str = Field(..., min_length=1, description="Relative path to the scanned file.")
     start_line: int = Field(..., ge=1, description="1-based starting line number.")
     end_line: int = Field(..., ge=1, description="1-based ending line number.")
-    snippet: str = Field(default="", description="Relevant code excerpt (redacted if sensitive).")
+    snippet: str = Field(
+        default="",
+        max_length=MAX_SNIPPET_LENGTH,
+        description="Relevant code excerpt (redacted if sensitive).",
+    )
     remediation: str = Field(..., min_length=1, description="Actionable fix guidance.")
 
     @model_validator(mode="after")

@@ -1,20 +1,16 @@
 # Sentinel AI (`sec-review`) — Project State
 
 ## Current Position
-- **Stage**: **Roadmap APPROVED** (with all 10 security/architecture amendments and mandatory Git & Commit Management policy).
-- **Active Phase**: None — awaiting explicit instruction to begin **Phase 1: Existing Implementation Security Audit**.
-- **Codebase Modified**: No (`src/`, `tests/`, `pyproject.toml`, `README.md` untouched).
+- **Stage**: **Phase 1 Remediations Implemented — Awaiting Commit Approval**.
+- **Active Phase**: Phase 1 (`Existing Implementation Security Audit`) on branch `security/phase-1-audit`.
+- **Master Branch**: Untouched (`3ecab65`, synced with `origin/main`).
 
-## Verified Baseline
-- **Tests**: `13 passed in 1.86s` (`.\.venv\Scripts\pytest.exe -v`)
-  - `tests/test_ingestion.py`: 9 passed
-  - `tests/test_schemas.py`: 4 passed
-- **Implemented Modules**:
-  - `src/sec_review/schemas/findings.py` (`Severity`, `Confidence`, `Finding`, `ScanReport`)
-  - `src/sec_review/ingestion/collector.py` (`CollectionConfig`, `CollectedFile`, `SkippedFile`, `CollectionResult`, `collect_files`)
-- **Pending Modules**:
-  - `parsing/`, `rules/`, `engine/`, `api/`, `cli/`, `reporting/`
+## Phase 1 Implementation Summary
+- All 6 audit findings (`AUD-001` through `AUD-006`) remediated in `src/sec_review/ingestion/collector.py` and `src/sec_review/schemas/findings.py`.
+- Regression tests added in `tests/test_ingestion.py` and `tests/test_schemas.py`.
+- Audit evidence recorded in `.planning/PHASE-1-AUDIT.md`.
 
 ## Next Action
-1. Commit `.planning/` documentation (`docs(planning): establish Sentinel AI GSD roadmap and security requirements`).
-2. Await user instruction before starting **Phase 1: Existing Implementation Security Audit**.
+1. User reviews the diff, test results, and proposed commit message (`security(audit): harden file ingestion boundaries`).
+2. Commit and push `security/phase-1-audit` only after explicit user approval.
+3. Proceed to **Phase 2: Architecture, Threat Model & Design** once Phase 1 is committed.

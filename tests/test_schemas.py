@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from sec_review.schemas import Confidence, Finding, ScanReport, Severity
+from sec_review.schemas.findings import MAX_SNIPPET_LENGTH
 
 
 def test_valid_finding_creation() -> None:
@@ -90,3 +91,17 @@ def test_scan_report_computed_summary() -> None:
     dumped = report.model_dump()
     assert dumped["total_findings"] == 2
     assert dumped["severity_counts"]["critical"] == 1
+
+
+def test_finding_rejects_oversized_snippet() -> None:
+    with pytest.raises(ValidationError):
+        Finding(
+            rule_id="PY-SINK-001",
+            title="Oversized snippet",
+            severity=Severity.LOW,
+            file_path="app.py",
+            start_line=1,
+            end_line=1,
+            snippet="x" * (MAX_SNIPPET_LENGTH + 1),
+            remediation="Truncate snippet.",
+        )
