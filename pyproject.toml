@@ -21,9 +21,8 @@ dev = [
     "ruff>=0.4",
 ]
 
-# Enabled once src/sec_review/cli/main.py is implemented:
-# [project.scripts]
-# sec-review = "sec_review.cli.main:main"
+[project.scripts]
+sec-review = "sec_review.cli.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
