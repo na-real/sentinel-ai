@@ -320,3 +320,168 @@ def test_temp_directory_cleanup_and_error_sanitization(
     assert str(tmp_path) not in err_res.text
     assert len(created_dirs) == 2
     assert not created_dirs[1].exists()
+
+
+def test_auth_failure_throttling_and_isolated_authenticated_quotas(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SEC_REVIEW_API_KEY", "valid-key-alpha-001")
+    settings = ApiSettings(
+        api_key="valid-key-alpha-001",
+        require_auth=True,
+        rate_limit_requests=2,
+        auth_rate_limit_requests=2,
+        ip_scan_rate_limit_requests=3,
+    )
+    client = TestClient(create_app(settings))
+    payload = {"files": [{"relative_path": "a.py", "content": "x = 1\n"}]}
+
+    # 2 unauthenticated/invalid-key requests fail with 401/403, 3rd is throttled (429)
+    assert client.post("/scan", json=payload).status_code == 401
+    assert client.post("/scan", headers={"X-API-Key": "wrong"}, json=payload).status_code == 403
+    assert client.post("/scan", headers={"X-API-Key": "wrong2"}, json=payload).status_code == 429
+
+    # Valid authenticated client is NOT exhausted by unauthenticated failures below auth limit
+    client2 = TestClient(create_app(settings))
+    assert client2.post("/scan", json=payload).status_code == 401
+    # Valid key still has its full 2-request scan quota!
+    headers = {"X-API-Key": "valid-key-alpha-001"}
+    assert client2.post("/scan", headers=headers, json=payload).status_code == 200
+    assert client2.post("/scan", headers=headers, json=payload).status_code == 200
+    assert client2.post("/scan", headers=headers, json=payload).status_code == 429
+
+    # Untrusted X-Forwarded-For cannot bypass auth throttling
+    spoof_client = TestClient(create_app(settings))
+    assert (
+        spoof_client.post(
+            "/scan",
+            headers={"X-API-Key": "bad", "X-Forwarded-For": "1.2.3.4"},
+            json=payload,
+        ).status_code
+        == 403
+    )
+    assert (
+        spoof_client.post(
+            "/scan",
+            headers={"X-API-Key": "bad", "X-Forwarded-For": "5.6.7.8"},
+            json=payload,
+        ).status_code
+        == 403
+    )
+    assert (
+        spoof_client.post(
+            "/scan",
+            headers={"X-API-Key": "bad", "X-Forwarded-For": "9.9.9.9"},
+            json=payload,
+        ).status_code
+        == 429
+    )
+
+
+def test_intermediate_symlink_and_junction_rejected_even_inside_allowed_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    sub = allowed / "sub_link"
+    sub.mkdir()
+    target_file = sub / "app.py"
+    target_file.write_text("x = 1\n", encoding="utf-8")
+
+    orig_is_symlink = Path.is_symlink
+
+    def fake_is_symlink(self: Path) -> bool:
+        if self.name == "sub_link":
+            return True
+        return orig_is_symlink(self)
+
+    monkeypatch.setattr(Path, "is_symlink", fake_is_symlink)
+    client = TestClient(create_app(ApiSettings(require_auth=False, allowed_roots=(allowed,))))
+    res = client.post("/scan", json={"target": str(target_file)})
+    assert res.status_code == 403
+
+    # Traversal with .. to an existing file outside allowed root is rejected with 403
+    outside_file = tmp_path / "outside.py"
+    outside_file.write_text("x = 1\n", encoding="utf-8")
+    res_trav = client.post("/scan", json={"target": str(allowed / ".." / "outside.py")})
+    assert res_trav.status_code == 403
+
+    # Traversal with .. re-entering allowed root to an existing file is also rejected with 403
+    in_allowed = allowed / "in_allowed.py"
+    in_allowed.write_text("x = 1\n", encoding="utf-8")
+    res_reenter = client.post(
+        "/scan", json={"target": str(allowed / ".." / "allowed" / "in_allowed.py")}
+    )
+    assert res_reenter.status_code == 403
+
+    # Intermediate Windows junction (when supported) is rejected
+    if hasattr(Path, "is_junction"):
+        monkeypatch.setattr(Path, "is_symlink", orig_is_symlink)
+        orig_is_junction = Path.is_junction
+
+        def fake_is_junction(self: Path) -> bool:
+            if self.name == "sub_link":
+                return True
+            return orig_is_junction(self)
+
+        monkeypatch.setattr(Path, "is_junction", fake_is_junction)
+        res_junc = client.post("/scan", json={"target": str(target_file)})
+        assert res_junc.status_code == 403
+
+
+def test_limiter_bounded_memory_and_ip_ceiling() -> None:
+    from sec_review.api.security import SlidingWindowRateLimiter
+
+    limiter = SlidingWindowRateLimiter(max_requests=2, window_seconds=60.0, max_clients=2)
+    limiter.check("c1")
+    limiter.check("c2")
+    limiter.check("c3")
+    assert len(limiter._buckets) == 2
+    assert "c1" not in limiter._buckets
+
+    # IP-level ceiling caps total scans across requests on one IP
+    settings = ApiSettings(
+        api_key="valid-key-alpha-001",
+        require_auth=True,
+        rate_limit_requests=5,
+        ip_scan_rate_limit_requests=2,
+    )
+    client = TestClient(create_app(settings))
+    payload = {"files": [{"relative_path": "a.py", "content": "x = 1\n"}]}
+    assert (
+        client.post("/scan", headers={"X-API-Key": "valid-key-alpha-001"}, json=payload).status_code
+        == 200
+    )
+    assert (
+        client.post("/scan", headers={"X-API-Key": "valid-key-alpha-001"}, json=payload).status_code
+        == 200
+    )
+    assert (
+        client.post("/scan", headers={"X-API-Key": "valid-key-alpha-001"}, json=payload).status_code
+        == 429
+    )
+
+
+def test_shared_ip_auth_failure_flood_does_not_block_valid_user() -> None:
+    settings = ApiSettings(
+        api_key="valid-key-alpha-001",
+        require_auth=True,
+        rate_limit_requests=2,
+        auth_rate_limit_requests=3,
+        ip_scan_rate_limit_requests=5,
+    )
+    client = TestClient(create_app(settings))
+    payload = {"files": [{"relative_path": "a.py", "content": "x = 1\n"}]}
+
+    # Three invalid credentials return 403; fourth is throttled with 429
+    assert client.post("/scan", headers={"X-API-Key": "bad-1"}, json=payload).status_code == 403
+    assert client.post("/scan", headers={"X-API-Key": "bad-2"}, json=payload).status_code == 403
+    assert client.post("/scan", headers={"X-API-Key": "bad-3"}, json=payload).status_code == 403
+    assert client.post("/scan", headers={"X-API-Key": "bad-4"}, json=payload).status_code == 429
+
+    # Valid credential from the same IP still returns 200 and respects its 2-request scan quota
+    valid_headers = {"X-API-Key": "valid-key-alpha-001"}
+    assert client.post("/scan", headers=valid_headers, json=payload).status_code == 200
+    assert client.post("/scan", headers=valid_headers, json=payload).status_code == 200
+    assert client.post("/scan", headers=valid_headers, json=payload).status_code == 429

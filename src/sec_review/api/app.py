@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import FastAPI, Request, status
+import hashlib
+
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from starlette.responses import JSONResponse
 
@@ -27,8 +29,18 @@ from sec_review.engine import ScanConfig, scan
 def create_app(settings: ApiSettings | None = None) -> FastAPI:
     """Create a configured FastAPI application wrapping ``engine.scan``."""
     cfg = settings or ApiSettings.from_env()
-    limiter = SlidingWindowRateLimiter(
+    scan_limiter = SlidingWindowRateLimiter(
         max_requests=cfg.rate_limit_requests,
+        window_seconds=cfg.rate_limit_window_seconds,
+        max_clients=cfg.max_rate_limit_clients,
+    )
+    ip_scan_limiter = SlidingWindowRateLimiter(
+        max_requests=cfg.ip_scan_rate_limit_requests,
+        window_seconds=cfg.rate_limit_window_seconds,
+        max_clients=cfg.max_rate_limit_clients,
+    )
+    auth_limiter = SlidingWindowRateLimiter(
+        max_requests=cfg.auth_rate_limit_requests,
         window_seconds=cfg.rate_limit_window_seconds,
         max_clients=cfg.max_rate_limit_clients,
     )
@@ -70,9 +82,27 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
 
     @app.post("/scan", response_model=ScanApiResponse)
     async def run_scan(request: Request, payload: ScanRequest) -> ScanApiResponse:
+        """Execute a scan after verifying authentication and applying rate limits.
+
+        Authentication is verified before failed-authentication response throttling
+        so unauthenticated failures on a shared IP do not lock out valid users.
+        Consequently, this throttles failed-auth responses rather than preventing
+        every credential-verification attempt.
+        """
         client_host = request.client.host if request.client else "unknown"
-        limiter.check(client_host)
-        verify_api_key(request, cfg)
+        if cfg.require_auth or cfg.api_key is not None:
+            try:
+                verify_api_key(request, cfg)
+            except HTTPException:
+                auth_limiter.check(client_host)
+                raise
+
+            provided_key = request.headers.get("X-API-Key", "")
+            key_hash = hashlib.sha256(provided_key.encode("utf-8")).hexdigest()[:16]
+            scan_limiter.check(f"key:{client_host}:{key_hash}")
+            ip_scan_limiter.check(f"ip:{client_host}")
+        else:
+            scan_limiter.check(f"anon:{client_host}")
 
         enabled = frozenset(payload.enabled_rules) if payload.enabled_rules is not None else None
         disabled = frozenset(payload.disabled_rules)

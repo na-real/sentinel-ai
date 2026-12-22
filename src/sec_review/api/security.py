@@ -45,6 +45,8 @@ class ApiSettings:
     max_inline_total_bytes: int = 1_048_576  # 1 MiB
     rate_limit_requests: int = 60
     rate_limit_window_seconds: float = 60.0
+    auth_rate_limit_requests: int = 20
+    ip_scan_rate_limit_requests: int = 120
     max_rate_limit_clients: int = 1_024
 
     def __post_init__(self) -> None:
@@ -59,7 +61,12 @@ class ApiSettings:
             )
         if self.max_request_bytes < 1 or self.max_inline_total_bytes < 1:
             raise ValueError("Payload size limits must be >= 1.")
-        if self.rate_limit_requests < 1 or self.rate_limit_window_seconds <= 0:
+        if (
+            self.rate_limit_requests < 1
+            or self.rate_limit_window_seconds <= 0
+            or self.auth_rate_limit_requests < 1
+            or self.ip_scan_rate_limit_requests < 1
+        ):
             raise ValueError("Rate limit parameters must be positive.")
         if self.max_rate_limit_clients < 1:
             raise ValueError("max_rate_limit_clients must be >= 1.")
@@ -189,6 +196,17 @@ class SlidingWindowRateLimiter:
         self.clock = clock
         self._buckets: dict[str, deque[float]] = {}
 
+    def is_limited(self, client_key: str) -> bool:
+        """Return True if ``client_key`` has already reached its window limit."""
+        now = self.clock()
+        cutoff = now - self.window_seconds
+        bucket = self._buckets.get(client_key)
+        if bucket is None:
+            return False
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        return len(bucket) >= self.max_requests
+
     def check(self, client_key: str) -> None:
         """Record a request for ``client_key`` or raise HTTP 429 if limit exceeded."""
         now = self.clock()
@@ -237,7 +255,13 @@ def verify_api_key(request: Request, settings: ApiSettings) -> None:
 
 
 def resolve_allowed_target(raw_target: str, settings: ApiSettings) -> Path:
-    """Validate and resolve a server target strictly within ``settings.allowed_roots``."""
+    """Validate and resolve a server target strictly within ``settings.allowed_roots``.
+
+    Checks the final candidate and every intermediate path component beneath the
+    matching allowed root for symlinks/junctions. Note: component validation does
+    not eliminate local filesystem TOCTOU races if an attacker can modify
+    directories inside ``allowed_roots``.
+    """
     if not settings.allowed_roots:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -259,12 +283,44 @@ def resolve_allowed_target(raw_target: str, settings: ApiSettings) -> Path:
             detail="Scan target was not found.",
         ) from exc
 
-    resolved_roots = [root.resolve() for root in settings.allowed_roots]
-    if not any(resolved.is_relative_to(root) for root in resolved_roots):
+    matched_pair: tuple[Path, Path] | None = None
+    for raw_root in settings.allowed_roots:
+        resolved_root = raw_root.resolve()
+        if resolved.is_relative_to(resolved_root):
+            matched_pair = (raw_root.absolute(), resolved_root)
+            break
+
+    if matched_pair is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Scan target is outside configured allowed roots.",
         )
+
+    abs_candidate = candidate.absolute()
+    raw_root_abs, resolved_root = matched_pair
+    if abs_candidate.is_relative_to(raw_root_abs):
+        base, rel_parts = raw_root_abs, abs_candidate.relative_to(raw_root_abs).parts
+    elif abs_candidate.is_relative_to(resolved_root):
+        base, rel_parts = resolved_root, abs_candidate.relative_to(resolved_root).parts
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Symlink and junction targets are not permitted.",
+        )
+
+    curr = base
+    for part in rel_parts:
+        if part in {".", ".."}:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Path traversal segments are not permitted.",
+            )
+        curr = curr / part
+        if _is_reparse_or_symlink(curr):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Symlink and junction targets are not permitted.",
+            )
     return resolved
 
 

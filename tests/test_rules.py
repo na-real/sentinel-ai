@@ -292,3 +292,29 @@ def test_rule_metadata_contract_validation() -> None:
 
     with pytest.raises(InvalidRuleError):
         registry.register(BadCweRule())
+
+
+def test_env_lookup_hint_in_comment_or_second_stmt_does_not_suppress_secrets() -> None:
+    api_key = "sk-" + "actual-secret-value-123456"
+    pwd = "actual-secret-password"
+    tok = "ghp" + "_actualTokenValue1234567890abcdef"
+
+    pf = _parsed(
+        "leaks.py",
+        f'API_KEY = "{api_key}"  # os.getenv("API_KEY")\n'
+        f'password = "{pwd}"  # os.environ.get("PASSWORD")\n'
+        f'token = "{tok}"; config = os.getenv("TOKEN")\n',
+    )
+    sec1 = HardcodedApiKeyRule().evaluate(pf)
+    sec2 = HardcodedPasswordRule().evaluate(pf)
+    sec3 = HardcodedTokenRule().evaluate(pf)
+    assert len(sec1) == 1 and api_key not in sec1[0].snippet
+    assert len(sec2) == 1 and pwd not in sec2[0].snippet
+    assert len(sec3) == 1 and tok not in sec3[0].snippet
+
+    safe = _parsed(
+        "safe_env.py",
+        'import os\nAPI_KEY = os.getenv("API_KEY")\npassword = os.environ.get("DB_PASS")\n',
+    )
+    assert HardcodedApiKeyRule().evaluate(safe) == ()
+    assert HardcodedPasswordRule().evaluate(safe) == ()

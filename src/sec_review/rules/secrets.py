@@ -33,8 +33,6 @@ _PLACEHOLDER_MARKERS: frozenset[str] = frozenset(
     }
 )
 
-_ENV_LOOKUP_HINTS = ("os.getenv(", "os.environ", "environ.get(", "getenv(")
-
 # Linear, bounded regexes (no nested quantifiers) to prevent ReDoS.
 _API_KEY_PREFIX_RE = re.compile(
     r"(?<![A-Za-z0-9_])("
@@ -63,14 +61,12 @@ _PRIVATE_KEY_RE = re.compile(
 )
 
 
-def _is_placeholder_or_env(value: str, line: str) -> bool:
+def _is_placeholder_or_env(value: str, _line: str = "") -> bool:
+    """Return True if the matched value itself is a known placeholder."""
     lowered = value.strip().lower()
     if not lowered or lowered in _PLACEHOLDER_MARKERS:
         return True
-    if lowered.startswith(("<", "${", "{{", "xxx")) or set(lowered) <= {"x", "*", "."}:
-        return True
-    line_lower = line.lower()
-    return any(hint in line_lower for hint in _ENV_LOOKUP_HINTS)
+    return lowered.startswith(("<", "${", "{{", "xxx")) or set(lowered) <= {"x", "*", "."}
 
 
 def _iter_bounded_lines(parsed_file: ParsedFile) -> list[tuple[int, str]]:
