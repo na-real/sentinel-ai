@@ -83,3 +83,4 @@ In `security.yml`, the self-scan (`sec-review scan src --format sarif --output s
   - `gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc` (`v2`)
 - CI-only tools (`bandit==1.8.3`, `pip-audit==2.9.0`, `build==1.2.2.post1`, `cyclonedx-bom==5.1.0`) kept out of `pyproject.toml` and installed in isolated CI virtualenvs.
 - Updated `README.md` with CI/CD, SARIF, SBOM, and exit-code policy documentation.
+- Added narrowly scoped `.gitleaksignore` for the 10 historical synthetic test-fixture fingerprints from PR #1 alongside runtime-concatenated test fixtures in `tests/` (no broad allowlists or history rewrites).

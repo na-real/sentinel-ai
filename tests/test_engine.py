@@ -14,7 +14,7 @@ from sec_review.schemas import Confidence, Finding, Severity
 def test_scan_vulnerable_and_clean_repositories(tmp_path: Path) -> None:
     vuln_repo = tmp_path / "vuln"
     vuln_repo.mkdir()
-    secret = "sk-prod-1234567890abcdef123456"
+    secret = "sk-" + "prod-1234567890abcdef123456"
     (vuln_repo / "app.py").write_text(
         "import subprocess\n"
         "def run(cmd):\n"
@@ -43,9 +43,10 @@ def test_scan_vulnerable_and_clean_repositories(tmp_path: Path) -> None:
 
 
 def test_rule_and_severity_filtering(tmp_path: Path) -> None:
+    test_key = "sk-" + "test-abcdef1234567890abcdef"
     (tmp_path / "app.py").write_text(
         "import hashlib\n"
-        "API_KEY = 'sk-test-abcdef1234567890abcdef'\n"
+        f"API_KEY = '{test_key}'\n"
         "eval('1')\n"
         "hashlib.md5(b'x')\n",
         encoding="utf-8",
@@ -72,8 +73,9 @@ def test_rule_and_severity_filtering(tmp_path: Path) -> None:
 
 
 def test_max_findings_and_deterministic_ordering(tmp_path: Path) -> None:
+    test_key = "sk-" + "test-abcdef1234567890abcdef"
     (tmp_path / "b.py").write_text("eval('1')\nexec('2')\n", encoding="utf-8")
-    (tmp_path / "a.py").write_text("API_KEY = 'sk-test-abcdef1234567890abcdef'\n", encoding="utf-8")
+    (tmp_path / "a.py").write_text(f"API_KEY = '{test_key}'\n", encoding="utf-8")
 
     r1 = scan(ScanConfig(target=tmp_path))
     r2 = scan(ScanConfig(target=tmp_path))

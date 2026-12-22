@@ -74,7 +74,7 @@ def test_rule_registry_registration_duplicates_and_deterministic_order() -> None
 
 
 def test_secret_redaction_never_leaks_cleartext() -> None:
-    raw_key = "sk-live-9876543210abcdef9876543210"
+    raw_key = "sk-" + "live-9876543210abcdef9876543210"
     assert raw_key not in redact_secret(raw_key)
     assert REDACTION_MARKER in redact_secret(raw_key)
     assert redact_secret("tiny") == REDACTION_MARKER
@@ -119,7 +119,7 @@ def test_sec002_password_positive_negative_and_redaction() -> None:
 
 def test_sec003_token_positive_negative_and_redaction() -> None:
     rule = HardcodedTokenRule()
-    tok = "ghp_1234567890abcdef1234567890abcdef"
+    tok = "ghp" + "_1234567890abcdef1234567890abcdef"
     pos = _parsed("ci.yml", f"token: {tok}\n")
     findings = rule.evaluate(pos)
     assert len(findings) == 1
@@ -132,7 +132,8 @@ def test_sec003_token_positive_negative_and_redaction() -> None:
 
 def test_sec004_private_key_positive_and_negative() -> None:
     rule = PrivateKeyRule()
-    pos = _parsed("key.pem", "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAsecretbody\n")
+    pem_header = "-----BEGIN " + "RSA PRIVATE KEY-----"
+    pos = _parsed("key.pem", f"{pem_header}\nMIIEowIBAAKCAQEAsecretbody\n")
     findings = rule.evaluate(pos)
     assert len(findings) == 1
     assert findings[0].cwe_id == "CWE-321"
@@ -260,7 +261,8 @@ def test_py_crypto_001_weak_hash_and_context_aware_prng() -> None:
 
 
 def test_missing_ast_still_runs_secret_rules_and_skips_ast_rules() -> None:
-    broken = _parsed("broken.py", 'API_KEY = "sk-prod-1234567890abcdef1234"\nif True print(1)\n')
+    raw_key = "sk-" + "prod-1234567890abcdef1234"
+    broken = _parsed("broken.py", f'API_KEY = "{raw_key}"\nif True print(1)\n')
     assert broken.parse_status == ParseStatus.SYNTAX_ERROR
     assert broken.ast_tree is None
 

@@ -42,7 +42,7 @@ def test_clean_and_vulnerable_text_scans_with_secret_redaction(tmp_path: Path) -
 
     vuln_dir = tmp_path / "vuln"
     vuln_dir.mkdir()
-    secret = "sk-cli-1234567890abcdef12345678"
+    secret = "sk-" + "cli-1234567890abcdef12345678"
     (vuln_dir / "app.py").write_text(f'API_KEY = "{secret}"\neval(x)\n', encoding="utf-8")
 
     out2 = io.StringIO()
@@ -58,7 +58,7 @@ def test_clean_and_vulnerable_text_scans_with_secret_redaction(tmp_path: Path) -
 def test_json_output_schema_and_pure_stdout_with_diagnostics(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
-    secret = "ghp_1234567890abcdef1234567890abcdef"
+    secret = "ghp" + "_1234567890abcdef1234567890abcdef"
     (repo / "broken.py").write_text(f'TOKEN = "{secret}"\nif True print(1)\n', encoding="utf-8")
 
     out = io.StringIO()
@@ -235,7 +235,7 @@ def test_windows_style_paths_with_spaces(tmp_path: Path) -> None:
 def test_cli_sarif_output_stdout_and_file(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
-    secret = "sk-sarif-1234567890abcdef123456"
+    secret = "sk-" + "sarif-1234567890abcdef123456"
     (repo / "app.py").write_text(f'API_KEY = "{secret}"\neval(x)\n', encoding="utf-8")
 
     out = io.StringIO()

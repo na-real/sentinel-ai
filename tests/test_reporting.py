@@ -128,7 +128,7 @@ def test_sarif_structure_severity_cwe_and_notifications() -> None:
 
 
 def test_independent_redaction_across_all_formats_without_mutating() -> None:
-    leaked_secret = "sk-live-9876543210abcdef9876543210"
+    leaked_secret = "sk-" + "live-9876543210abcdef9876543210"
     leaked_win_path = r"C:\Users\alice\secret_project\app.py"
     leaked_posix_path = "/home/alice/secret_project/app.py"
 

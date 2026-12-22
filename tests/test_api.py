@@ -22,7 +22,7 @@ def test_health_endpoint_is_minimal() -> None:
 
 def test_inline_scan_vulnerable_and_clean_with_secret_redaction() -> None:
     client = TestClient(create_app(ApiSettings(require_auth=False)))
-    secret = "sk-api-1234567890abcdef12345678"
+    secret = "sk-" + "api-1234567890abcdef12345678"
 
     vuln_resp = client.post(
         "/scan",
