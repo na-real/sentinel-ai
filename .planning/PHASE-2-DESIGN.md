@@ -175,6 +175,9 @@ class ScanConfig:
   - Rate-limiting middleware/hook (`429 Too Many Requests`).
   - If archive/file upload is supported, extract strictly inside `tempfile.TemporaryDirectory()` with zip-slip/size validation and guaranteed `finally` cleanup.
   - Sanitized error handlers (`400`/`404`/`422`/`500`) without stack traces.
+- **Post-Implementation Alignment (`fix/pre-merge-security-findings`, documented on `docs/production-deployment-hardening`):**
+  - **Implemented on `fix/pre-merge-security-findings`:** Fail-closed `X-API-Key` auth via `secrets.compare_digest` (`SEC_REVIEW_API_KEY`, explicit `SEC_REVIEW_ALLOW_UNAUTHENTICATED=1` dev opt-out); `RequestSizeLimitMiddleware` enforcing `1 MiB` on `Content-Length` and streamed ASGI bodies (`413`); inline `files` materialization in `tempfile.TemporaryDirectory()` (`1 MiB` aggregate cap) and allowlisted `SEC_REVIEW_ALLOWED_ROOTS` with intermediate symlink/junction checks; separate `scan_limiter` (`60`/min per `client_host`+key hash), `ip_scan_limiter` (`120`/min per `client_host`), and post-auth-failure `auth_limiter` (`20`/min per `client_host`).
+  - **Known Deployment Limitations (documented on `docs/production-deployment-hardening`):** `SlidingWindowRateLimiter` is process-local (does not coordinate across multiple workers/instances); `auth_limiter` throttles failed-auth responses rather than preventing every credential-verification attempt; `client_host` requires trusted proxy configuration before forwarded client IPs can be trusted; component checks on `allowed_roots` do not eliminate local filesystem TOCTOU races if directories inside an allowed root are writable by untrusted actors. See `docs/DEPLOYMENT.md`.
 
 ### 5.2 CLI Adapter (`src/sec_review/cli/`) (`REQ-CLI-01`)
 - Entrypoint `sec-review = "sec_review.cli.main:main"` in `pyproject.toml`.
