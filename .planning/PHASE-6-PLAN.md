@@ -41,3 +41,14 @@
 - `POST /scan` delegates strictly to `engine.scan()`, sanitizing `ScanReport.target` and error responses.
 - Enforced fail-closed authentication (`require_auth=True` by default, `SEC_REVIEW_API_KEY` required unless `SEC_REVIEW_ALLOW_UNAUTHENTICATED=1`, contradictory configs rejected) via `secrets.compare_digest()`, `RequestSizeLimitMiddleware` (`413`), bounded process-local `SlidingWindowRateLimiter` (`429`), allowlisted `allowed_roots` (`403`/`404`), and `tempfile.TemporaryDirectory` cleanup.
 - Added 10 integration/security tests in `tests/test_api.py` (including fail-closed auth startup checks and genuine multi-chunk streamed ASGI body tests without `Content-Length`).
+
+## 5. Post-Implementation Alignment & Deployment Limitations
+- **Implemented refinements (implemented on `fix/pre-merge-security-findings`):**
+  - `resolve_allowed_target()` checks every intermediate path component beneath the matched `allowed_roots` entry for symlinks, Windows junctions, and `.`/`..` traversal segments.
+  - `create_app()` separates per-identity scan quotas (`scan_limiter`, `60`/60s), IP-level scan ceiling (`ip_scan_limiter`, `120`/60s), and failed-authentication response throttling (`auth_limiter`, `20`/60s) applied on `verify_api_key()` failure so shared-IP unauthenticated floods do not lock out valid authenticated users.
+- **Known deployment limitations (documented on `docs/production-deployment-hardening` in `docs/DEPLOYMENT.md`):**
+  - `SlidingWindowRateLimiter` is process-local (`max_rate_limit_clients=1_024`) and does not coordinate across multiple workers or replicas; external reverse-proxy/gateway rate limiting is required for multi-worker or public deployments.
+  - `auth_limiter` throttles failed-auth responses after `verify_api_key()` rather than preventing every credential-verification attempt.
+  - `client_host` does not trust `X-Forwarded-For` directly; trusted proxy configuration is required before forwarded client IP information can be trusted.
+  - `resolve_allowed_target()` component checks do not eliminate local filesystem TOCTOU races if an untrusted actor can modify directories inside `allowed_roots`.
+  - `ApiSettings.from_env()` reads only `SEC_REVIEW_API_KEY`, `SEC_REVIEW_ALLOW_UNAUTHENTICATED`, and `SEC_REVIEW_ALLOWED_ROOTS`; byte caps and rate-limit counts use `ApiSettings` defaults unless passed programmatically.
