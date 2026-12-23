@@ -1,0 +1,153 @@
+name: Security & Supply Chain
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sast-and-secrets:
+    name: SAST, Secret Scan & Sentinel AI Self-Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      scan_exit_code: ${{ steps.self_scan.outputs.exit_code }}
+      sarif_valid: ${{ steps.validate_sarif.outputs.valid }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+
+      - name: Run Bandit SAST in isolated environment
+        run: |
+          python -m venv /tmp/bandit-venv
+          /tmp/bandit-venv/bin/pip install --upgrade pip
+          /tmp/bandit-venv/bin/pip install "bandit==1.8.3"
+          /tmp/bandit-venv/bin/bandit -r src -ll
+
+      - name: Run Sentinel AI self-scan (SARIF)
+        id: self_scan
+        run: |
+          python -m venv /tmp/sentinel-venv
+          /tmp/sentinel-venv/bin/pip install --upgrade pip
+          /tmp/sentinel-venv/bin/pip install .
+          set +e
+          /tmp/sentinel-venv/bin/sec-review scan src --format sarif --output sentinel-self.sarif --fail-on high
+          rc=$?
+          set -e
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+            echo "Sentinel AI self-scan failed with execution error code $rc"
+            exit "$rc"
+          fi
+
+      - name: Validate generated SARIF structure
+        id: validate_sarif
+        run: |
+          if [ ! -s sentinel-self.sarif ]; then
+            echo "SARIF file missing or empty."
+            exit 1
+          fi
+          /tmp/sentinel-venv/bin/python -c "import json; from sec_review.reporting import validate_sarif_structure; doc = json.load(open('sentinel-self.sarif', encoding='utf-8')); validate_sarif_structure(doc)"
+          echo "valid=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Sentinel AI SARIF artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sentinel-self-sarif
+          path: sentinel-self.sarif
+          retention-days: 14
+
+      - name: Enforce Sentinel AI security gate
+        if: steps.self_scan.outputs.exit_code == '1'
+        run: |
+          echo "Sentinel AI security gate failed (exit code 1): findings >= high detected."
+          exit 1
+
+  supply-chain:
+    name: Dependency Audit & Runtime SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+
+      - name: Install runtime-only environment and audit dependencies
+        run: |
+          python -m venv /tmp/runtime-venv
+          /tmp/runtime-venv/bin/pip install --upgrade pip
+          /tmp/runtime-venv/bin/pip install .
+          python -m venv /tmp/audit-venv
+          /tmp/audit-venv/bin/pip install --upgrade pip
+          /tmp/audit-venv/bin/pip install "pip-audit==2.9.0" "cyclonedx-bom==5.1.0"
+          /tmp/runtime-venv/bin/pip freeze | grep -vE '^sec-review([[:space:]]|@|==)' > runtime-requirements.txt
+          /tmp/audit-venv/bin/pip-audit -r runtime-requirements.txt --format json --output pip-audit-report.json
+          /tmp/audit-venv/bin/cyclonedx-py requirements runtime-requirements.txt --of JSON -o sentinel-ai-runtime-sbom.cdx.json
+
+      - name: Upload dependency audit & runtime SBOM artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: supply-chain-reports
+          path: |
+            pip-audit-report.json
+            sentinel-ai-runtime-sbom.cdx.json
+          retention-days: 14
+
+  upload-sarif:
+    name: Upload SARIF to GitHub Code Scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [sast-and-secrets]
+    # Run even if sast-and-secrets exited 1 due to findings, as long as valid SARIF exists
+    # and the event is an explicit trusted trigger (push/workflow_dispatch on main, or schedule).
+    if: ${{ always() && needs.sast-and-secrets.outputs.sarif_valid == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Download validated SARIF artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sentinel-self-sarif
+
+      - name: Upload SARIF to GitHub Code Scanning
+        uses: github/codeql-action/upload-sarif@6c5e0c29fc5fd9142d11e4ec66d615dd8aeeb0fc # v3
+        with:
+          sarif_file: sentinel-self.sarif
+          category: sentinel-ai-security

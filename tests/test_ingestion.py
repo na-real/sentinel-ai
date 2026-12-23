@@ -1,5 +1,7 @@
 """Tests for safe file ingestion and untrusted-code boundary guards."""
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -143,3 +145,116 @@ def test_single_file_and_missing_target(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         collect_files(tmp_path / "does_not_exist")
+
+
+def test_rejects_invalid_collection_config() -> None:
+    for kwargs in (
+        {"max_file_bytes": 0},
+        {"max_files": 0},
+        {"max_total_bytes": -1},
+        {"max_gitignore_bytes": 0},
+    ):
+        with pytest.raises(ValueError):
+            CollectionConfig(**kwargs)
+
+
+def test_ignores_oversized_gitignore(tmp_path: Path) -> None:
+    (tmp_path / ".gitignore").write_text("# " + ("x" * 200) + "\n*.py\n", encoding="utf-8")
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    result = collect_files(tmp_path, config=CollectionConfig(max_gitignore_bytes=50))
+    paths = [f.relative_path for f in result.files]
+    assert "app.py" in paths
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows NTFS junction test")
+def test_skips_windows_directory_junction(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.py").write_text("SECRET = 'leak'\n", encoding="utf-8")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    junction = repo / "linked_outside"
+    proc = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(junction), str(outside)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        pytest.skip(f"mklink /J unavailable in this environment: {proc.stderr}")
+
+    result = collect_files(repo)
+    assert [f.relative_path for f in result.files] == ["app.py"]
+    assert all("secret.py" not in s.relative_path for s in result.skipped)
+
+
+def test_skips_junction_when_is_junction_true(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if not hasattr(Path, "is_junction"):
+        pytest.skip("Path.is_junction requires Python 3.12+")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+    junc_dir = repo / "junc_dir"
+    junc_dir.mkdir()
+    (junc_dir / "secret.py").write_text("SECRET = '123'\n", encoding="utf-8")
+
+    orig_is_junction = Path.is_junction
+
+    def fake_is_junction(self: Path) -> bool:
+        if self.name == "junc_dir":
+            return True
+        return orig_is_junction(self)
+
+    monkeypatch.setattr(Path, "is_junction", fake_is_junction)
+
+    result = collect_files(repo)
+    assert [f.relative_path for f in result.files] == ["app.py"]
+
+
+def test_stops_traversal_after_max_files(tmp_path: Path) -> None:
+    for idx in range(3):
+        (tmp_path / f"root_{idx}.py").write_text(f"v = {idx}\n", encoding="utf-8")
+    sub = tmp_path / "nested"
+    sub.mkdir()
+    (sub / "deep.py").write_text("deep = 1\n", encoding="utf-8")
+
+    result = collect_files(tmp_path, config=CollectionConfig(max_files=2))
+    assert len(result.files) == 2
+    assert all("nested/" not in f.relative_path for f in result.files)
+    assert all("nested/" not in s.relative_path for s in result.skipped)
+
+
+def test_enforces_max_total_bytes_limit(tmp_path: Path) -> None:
+    for idx in range(4):
+        (tmp_path / f"f{idx}.py").write_text("a" * 40, encoding="utf-8")
+
+    result = collect_files(tmp_path, config=CollectionConfig(max_total_bytes=90))
+    assert sum(f.size_bytes for f in result.files) <= 90
+    assert len(result.files) == 2
+    assert any(s.reason == "max_total_bytes_limit" for s in result.skipped)
+
+    single = tmp_path / "f0.py"
+    single_res = collect_files(single, config=CollectionConfig(max_total_bytes=10))
+    assert single_res.files == ()
+    assert [(s.relative_path, s.reason) for s in single_res.skipped] == [
+        ("f0.py", "max_total_bytes_limit")
+    ]
+
+
+def test_skips_binary_with_late_null_byte_and_preserves_utf8(tmp_path: Path) -> None:
+    (tmp_path / "late_bin.dat").write_bytes((b"a" * 9000) + b"\x00" + b"tail")
+    (tmp_path / "unicode.py").write_text("# café 🚀\nx = 'héllo'\n", encoding="utf-8")
+
+    result = collect_files(tmp_path)
+    assert [f.relative_path for f in result.files] == ["unicode.py"]
+    assert [(s.relative_path, s.reason) for s in result.skipped] == [
+        ("late_bin.dat", "binary_file")
+    ]

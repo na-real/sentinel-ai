@@ -1,0 +1,17 @@
+# Narrowly scoped historical Gitleaks fingerprints from PR #1.
+# All 10 entries are synthetic test-fixture strings from Phase 4-8 commits.
+# Current test files were refactored to construct synthetic values at runtime
+# so no contiguous secret-like literals remain in the working tree.
+# Each exception is fingerprint-specific and does not authorize ignoring
+# future detections or real credentials.
+
+451928a7dcc6b3e6888ce166e6496356bfc0a404:tests/test_cli.py:generic-api-key:238
+ecc2ca8cd14914f23b538e318d40b3e8f7ac8284:tests/test_engine.py:generic-api-key:17
+ecc2ca8cd14914f23b538e318d40b3e8f7ac8284:tests/test_engine.py:generic-api-key:48
+ecc2ca8cd14914f23b538e318d40b3e8f7ac8284:tests/test_engine.py:generic-api-key:76
+451928a7dcc6b3e6888ce166e6496356bfc0a404:tests/test_reporting.py:generic-api-key:131
+39fe38669db7d58fce312ef86492b9acd77b23b4:tests/test_cli.py:generic-api-key:61
+148501ba7f7b0a65f1bed1e2aaabbc0dbccf6187:tests/test_api.py:generic-api-key:25
+85c7d9fd8ce8ec1902ad355a9274e27eb88d6701:tests/test_rules.py:generic-api-key:77
+85c7d9fd8ce8ec1902ad355a9274e27eb88d6701:tests/test_rules.py:generic-api-key:263
+85c7d9fd8ce8ec1902ad355a9274e27eb88d6701:tests/test_rules.py:private-key:135
